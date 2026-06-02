@@ -7,10 +7,10 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:audio_waveforms/audio_waveforms.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
-
 const String kHistoryBox = 'saved_audios_history';
 const String kSettingsBox = 'app_settings';
 
@@ -63,6 +63,26 @@ class SmartMP3CutterApp extends StatelessWidget {
 
 // --- MODELS ---
 
+enum BatchFileStatus { pending, processing, completed, failed }
+
+class BatchFile {
+  final String fileName;
+  final String filePath;
+  final String fileSize;
+  final Duration duration;
+  BatchFileStatus status;
+  String? errorMessage;
+
+  BatchFile({
+    required this.fileName,
+    required this.filePath,
+    required this.fileSize,
+    required this.duration,
+    this.status = BatchFileStatus.pending,
+    this.errorMessage,
+  });
+}
+
 class SavedAudio {
   final String fileName;
   final String filePath;
@@ -71,6 +91,7 @@ class SavedAudio {
   final String duration;
   final DateTime createdAt;
   final bool isFavorite;
+  final String type; // Added type field
 
   SavedAudio({
     required this.fileName,
@@ -80,6 +101,7 @@ class SavedAudio {
     required this.duration,
     required this.createdAt,
     this.isFavorite = false,
+    this.type = 'Trimmed Audio',
   });
 
   Map<String, dynamic> toMap() => {
@@ -90,6 +112,7 @@ class SavedAudio {
         'duration': duration,
         'createdAt': createdAt.millisecondsSinceEpoch,
         'isFavorite': isFavorite,
+        'type': type,
       };
 
   factory SavedAudio.fromMap(Map<dynamic, dynamic> map) => SavedAudio(
@@ -100,6 +123,7 @@ class SavedAudio {
         duration: map['duration'],
         createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt']),
         isFavorite: map['isFavorite'] ?? false,
+        type: map['type'] ?? 'Trimmed Audio',
       );
 
   SavedAudio copyWith({bool? isFavorite}) => SavedAudio(
@@ -110,6 +134,7 @@ class SavedAudio {
         duration: duration,
         createdAt: createdAt,
         isFavorite: isFavorite ?? this.isFavorite,
+        type: type,
       );
 }
 
@@ -143,6 +168,7 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
 
   final List<Widget> _screens = [
     const HomeScreen(),
+    const AudioMergeScreen(), // NEW SCREEN
     const SavedAudiosScreen(showOnlyFavorites: false),
     const SavedAudiosScreen(showOnlyFavorites: true),
     const SettingsScreen(),
@@ -167,6 +193,11 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
             label: 'Home',
           ),
           NavigationDestination(
+            icon: Icon(Icons.call_merge_rounded),
+            selectedIcon: Icon(Icons.call_merge_rounded),
+            label: 'Merge',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.library_music_outlined),
             selectedIcon: Icon(Icons.library_music_rounded),
             label: 'Library',
@@ -185,6 +216,34 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
       ),
     );
   }
+}
+
+String _formatDuration(Duration? duration, {bool precise = false}) {
+  if (duration == null) return precise ? "00:00:00.000" : "00:00:00";
+  String twoDigits(int n) => n.toString().padLeft(2, "0");
+  String threeDigits(int n) => n.toString().padLeft(3, "0");
+  final hours = twoDigits(duration.inHours);
+  final minutes = twoDigits(duration.inMinutes.remainder(60));
+  final seconds = twoDigits(duration.inSeconds.remainder(60));
+  final millis = threeDigits(duration.inMilliseconds.remainder(1000));
+  return precise ? "$hours:$minutes:$seconds.$millis" : "$hours:$minutes:$seconds";
+}
+
+String _formatBytes(int bytes) {
+  if (bytes <= 0) return "0 B";
+  if (bytes < 1024) return "$bytes B";
+  if (bytes < 1024 * 1024) return "${(bytes / 1024).toStringAsFixed(2)} KB";
+  return "${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB";
+}
+
+String _formatDurationForFFmpeg(Duration duration) {
+  String twoDigits(int n) => n.toString().padLeft(2, "0");
+  String threeDigits(int n) => n.toString().padLeft(3, "0");
+  final hours = twoDigits(duration.inHours);
+  final minutes = twoDigits(duration.inMinutes.remainder(60));
+  final seconds = twoDigits(duration.inSeconds.remainder(60));
+  final millis = threeDigits(duration.inMilliseconds.remainder(1000));
+  return "$hours:$minutes:$seconds.$millis";
 }
 
 // --- HOME SCREEN ---
@@ -284,34 +343,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  String _formatBytes(int bytes) {
-    if (bytes <= 0) return "0 B";
-    if (bytes < 1024) return "$bytes B";
-    if (bytes < 1024 * 1024) return "${(bytes / 1024).toStringAsFixed(2)} KB";
-    return "${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB";
-  }
-
-  String _formatDuration(Duration? duration, {bool precise = false}) {
-    if (duration == null) return precise ? "00:00:00.000" : "00:00:00";
-    String twoDigits(int n) => n.toString().padLeft(2, "0");
-    String threeDigits(int n) => n.toString().padLeft(3, "0");
-    final hours = twoDigits(duration.inHours);
-    final minutes = twoDigits(duration.inMinutes.remainder(60));
-    final seconds = twoDigits(duration.inSeconds.remainder(60));
-    final millis = threeDigits(duration.inMilliseconds.remainder(1000));
-    return precise ? "$hours:$minutes:$seconds.$millis" : "$hours:$minutes:$seconds";
-  }
-
-  String _formatDurationForFFmpeg(Duration duration) {
-    String twoDigits(int n) => n.toString().padLeft(2, "0");
-    String threeDigits(int n) => n.toString().padLeft(3, "0");
-    final hours = twoDigits(duration.inHours);
-    final minutes = twoDigits(duration.inMinutes.remainder(60));
-    final seconds = twoDigits(duration.inSeconds.remainder(60));
-    final millis = threeDigits(duration.inMilliseconds.remainder(1000));
-    return "$hours:$minutes:$seconds.$millis";
-  }
-
   Future<void> _handleFileSelection() async {
     try {
       setState(() {
@@ -321,42 +352,75 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final result = await FilePicker.platform.pickFiles(
         type: FileType.audio,
-        allowMultiple: false,
+        allowMultiple: true, // ALLOW MULTIPLE SELECTION
       );
 
-      if (result != null && result.files.single.path != null) {
-        final pickedFile = result.files.single;
-        final file = File(pickedFile.path!);
+      if (result != null) {
+        if (result.files.length > 1) {
+          // BATCH MODE
+          List<BatchFile> batchFiles = [];
+          for (var pickedFile in result.files) {
+            if (pickedFile.path != null) {
+              final file = File(pickedFile.path!);
+              final int fileLength = await file.length();
+              
+              // We need duration for each. We'll use a temporary player to get it.
+              final tempPlayer = ap.AudioPlayer();
+              await tempPlayer.setSource(ap.DeviceFileSource(file.path));
+              final dur = await tempPlayer.getDuration() ?? Duration.zero;
+              await tempPlayer.dispose();
 
-        final int fileLength = await file.length();
-        final String formattedSize = _formatBytes(fileLength);
-
-        await _waveformController.preparePlayer(
-          path: file.path,
-          shouldExtractWaveform: true,
-        );
-
-        final int durationMs = await _waveformController.getDuration(DurationType.max);
-        final finalDuration = Duration(milliseconds: durationMs);
-
-        if (!mounted) return;
-        setState(() {
-          _audioData = AudioMetadata(
-            fileName: pickedFile.name,
-            filePath: file.path,
-            extension: p.extension(file.path).replaceAll('.', '').toUpperCase(),
-            fileSize: formattedSize,
-            duration: finalDuration,
-          );
-          _totalDuration = finalDuration;
-          _currentPosition = Duration.zero;
-          _startTrim = 0;
-          _endTrim = finalDuration.inMilliseconds.toDouble();
+              batchFiles.add(BatchFile(
+                fileName: pickedFile.name,
+                filePath: file.path,
+                fileSize: _formatBytes(fileLength),
+                duration: dur,
+              ));
+            }
+          }
           
-          final baseName = p.basenameWithoutExtension(pickedFile.name);
-          _fileNameController.text = "trimmed_$baseName";
-          _validateFileName(_fileNameController.text);
-        });
+          if (!mounted) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => BatchTrimScreen(selectedFiles: batchFiles),
+            ),
+          );
+        } else if (result.files.single.path != null) {
+          // SINGLE MODE (Existing Logic)
+          final pickedFile = result.files.single;
+          final file = File(pickedFile.path!);
+
+          final int fileLength = await file.length();
+          final String formattedSize = _formatBytes(fileLength);
+
+          await _waveformController.preparePlayer(
+            path: file.path,
+            shouldExtractWaveform: true,
+          );
+
+          final int durationMs = await _waveformController.getDuration(DurationType.max);
+          final finalDuration = Duration(milliseconds: durationMs);
+
+          if (!mounted) return;
+          setState(() {
+            _audioData = AudioMetadata(
+              fileName: pickedFile.name,
+              filePath: file.path,
+              extension: p.extension(file.path).replaceAll('.', '').toUpperCase(),
+              fileSize: formattedSize,
+              duration: finalDuration,
+            );
+            _totalDuration = finalDuration;
+            _currentPosition = Duration.zero;
+            _startTrim = 0;
+            _endTrim = finalDuration.inMilliseconds.toDouble();
+            
+            final baseName = p.basenameWithoutExtension(pickedFile.name);
+            _fileNameController.text = "trimmed_$baseName";
+            _validateFileName(_fileNameController.text);
+          });
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -530,16 +594,18 @@ class _HomeScreenState extends State<HomeScreen> {
       valueListenable: Hive.box(kHistoryBox).listenable(),
       builder: (context, Box box, _) {
         return ValueListenableBuilder(
-          valueListenable: Hive.box(kSettingsBox).listenable(keys: ['total_trims_created']),
+          valueListenable: Hive.box(kSettingsBox).listenable(keys: ['total_trims_created', 'total_merges_created']),
           builder: (context, Box settings, _) {
             int totalBytes = 0;
             int favoriteCount = 0;
+            int mergeCount = 0;
             DateTime? lastTrimDate;
 
             for (var i = 0; i < box.length; i++) {
               final audio = SavedAudio.fromMap(box.getAt(i));
               totalBytes += audio.fileSizeBytes;
               if (audio.isFavorite) favoriteCount++;
+              if (audio.type == 'Merged Audio') mergeCount++;
               if (lastTrimDate == null || audio.createdAt.isAfter(lastTrimDate)) {
                 lastTrimDate = audio.createdAt;
               }
@@ -565,14 +631,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 2.2,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 2.5,
                       children: [
                         _buildStatItem(Icons.library_music_rounded, "Saved", box.length.toString(), Colors.blue),
                         _buildStatItem(Icons.favorite_rounded, "Favorites", favoriteCount.toString(), Colors.red),
                         _buildStatItem(Icons.storage_rounded, "Storage", _formatBytes(totalBytes), Colors.orange),
                         _buildStatItem(Icons.content_cut_rounded, "Trims", totalTrims.toString(), Colors.deepPurple),
+                        _buildStatItem(Icons.call_merge_rounded, "Merges", mergeCount.toString(), Colors.green),
                       ],
                     ),
                     const SizedBox(height: 16),
@@ -582,11 +649,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         const Icon(Icons.access_time_rounded, size: 16, color: Colors.grey),
                         const SizedBox(width: 8),
-                        const Text("Last Trim: ", style: TextStyle(color: Colors.grey, fontSize: 13)),
+                        const Text("Last Activity: ", style: TextStyle(color: Colors.grey, fontSize: 13)),
                         Text(
                           lastTrimDate != null 
                               ? DateFormat('MMM dd, yyyy • hh:mm a').format(lastTrimDate)
-                              : "No trims yet",
+                              : "No activity yet",
                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                         ),
                       ],
@@ -1094,6 +1161,259 @@ class _SavedAudiosScreenState extends State<SavedAudiosScreen> {
   }
 }
 
+// --- AUDIO MERGE SCREEN ---
+
+class AudioMergeScreen extends StatefulWidget {
+  const AudioMergeScreen({super.key});
+
+  @override
+  State<AudioMergeScreen> createState() => _AudioMergeScreenState();
+}
+
+class _AudioMergeScreenState extends State<AudioMergeScreen> {
+  final List<File> _selectedFiles = [];
+  final TextEditingController _outputNameController = TextEditingController(text: "merged_audio");
+  bool _isMerging = false;
+  String _currentStatus = "Idle";
+
+  Future<void> _pickFiles() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.audio, allowMultiple: true);
+    if (result != null) {
+      setState(() {
+        _selectedFiles.addAll(result.paths.where((p) => p != null).map((p) => File(p!)));
+      });
+    }
+  }
+
+  Future<void> _startMerge() async {
+    if (_selectedFiles.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Select at least 2 files to merge.")));
+      return;
+    }
+
+    setState(() {
+      _isMerging = true;
+      _currentStatus = "Initializing...";
+    });
+
+    try {
+      final String musicPath = '/storage/emulated/0/Music/SmartMP3Cutter';
+      final Directory musicDir = Directory(musicPath);
+      if (!await musicDir.exists()) await musicDir.create(recursive: true);
+
+      final String outputFileName = "${_outputNameController.text.trim()}.mp3";
+      final String outputFilePath = p.join(musicDir.path, outputFileName);
+
+      // FFmpeg Concat Logic
+      // For broad compatibility across different formats, we use the filter_complex concat
+      // Command pattern: ffmpeg -i in1 -i in2 ... -filter_complex "[0:a][1:a]...concat=n=N:v=0:a=1[a]" -map "[a]" out.mp3
+      
+      String inputs = "";
+      String filter = "";
+      for (int i = 0; i < _selectedFiles.length; i++) {
+        inputs += " -i \"${_selectedFiles[i].path}\"";
+        filter += "[$i:a]";
+      }
+      filter += "concat=n=${_selectedFiles.length}:v=0:a=1[outa]";
+
+      final command = "-y $inputs -filter_complex \"$filter\" -map \"[outa]\" -c:a libmp3lame -b:a 192k \"$outputFilePath\"";
+
+      await FFmpegKit.executeAsync(command, (session) async {
+        final returnCode = await session.getReturnCode();
+        if (ReturnCode.isSuccess(returnCode)) {
+          final outputFile = File(outputFilePath);
+          final int fileLength = await outputFile.length();
+          
+          // Get duration of result
+          final player = ap.AudioPlayer();
+          await player.setSource(ap.DeviceFileSource(outputFilePath));
+          final duration = await player.getDuration() ?? Duration.zero;
+          await player.dispose();
+
+          final savedAudio = SavedAudio(
+            fileName: outputFileName,
+            filePath: outputFilePath,
+            fileSize: _formatBytes(fileLength),
+            fileSizeBytes: fileLength,
+            duration: _formatDuration(duration),
+            createdAt: DateTime.now(),
+            type: 'Merged Audio',
+          );
+          await Hive.box(kHistoryBox).add(savedAudio.toMap());
+
+          // Update stats
+          final settingsBox = Hive.box(kSettingsBox);
+          final int currentMerges = settingsBox.get('total_merges_created', defaultValue: 0);
+          await settingsBox.put('total_merges_created', currentMerges + 1);
+
+          if (mounted) {
+            _showSuccessDialog(outputFileName, duration, fileLength);
+          }
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Merge failed. Check audio compatibility."), backgroundColor: Colors.red));
+          }
+        }
+        if (mounted) setState(() => _isMerging = false);
+      }, (log) {
+        // Simple progress simulation based on logs for better UX
+        // FFmpegKit doesn't provide easy % for complex filters easily without parsing
+        debugPrint(log.getMessage());
+      }, (stats) {
+        // Optional: use statistics to update progress
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isMerging = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
+      }
+    }
+  }
+
+  void _showSuccessDialog(String name, Duration duration, int size) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Row(children: [Icon(Icons.check_circle, color: Colors.green), SizedBox(width: 10), Text("Merge Completed")]),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text("File: $name", style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text("Duration: ${_formatDuration(duration)}"),
+            Text("Size: ${_formatBytes(size)}"),
+            const SizedBox(height: 12),
+            const Text("Your merged audio has been saved to the Library.", style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text("CLOSE")),
+          ElevatedButton(onPressed: () => OpenFilex.open(p.join('/storage/emulated/0/Music/SmartMP3Cutter', name)), child: const Text("OPEN")),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text("Audio Merge", style: TextStyle(fontWeight: FontWeight.bold)), centerTitle: true),
+      body: Column(
+        children: [
+          _buildMergeSettings(),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: Row(children: [Icon(Icons.reorder_rounded, size: 16, color: Colors.grey), SizedBox(width: 8), Text("Reorder files (Drag to move)", style: TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold))]),
+          ),
+          Expanded(
+            child: _selectedFiles.isEmpty ? _buildEmptyPicker() : ReorderableListView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: _selectedFiles.length,
+              onReorder: (oldIndex, newIndex) {
+                setState(() {
+                  if (newIndex > oldIndex) newIndex -= 1;
+                  final item = _selectedFiles.removeAt(oldIndex);
+                  _selectedFiles.insert(newIndex, item);
+                });
+              },
+              itemBuilder: (context, index) => _buildFileItem(_selectedFiles[index], index),
+            ),
+          ),
+          _buildMergeAction(),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _pickFiles,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text("Add Audio"),
+      ),
+    );
+  }
+
+  Widget _buildMergeSettings() {
+    return Card(
+      margin: const EdgeInsets.all(16),
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: Colors.grey.shade200)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            TextField(
+              controller: _outputNameController,
+              decoration: InputDecoration(
+                labelText: "Output File Name",
+                suffixText: ".mp3",
+                prefixIcon: const Icon(Icons.drive_file_rename_outline_rounded),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFileItem(File file, int index) {
+    return Card(
+      key: ValueKey(file.path),
+      margin: const EdgeInsets.only(bottom: 12),
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.grey.shade100)),
+      child: ListTile(
+        leading: CircleAvatar(child: Text("${index + 1}")),
+        title: Text(p.basename(file.path), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: const Text("Ready to merge", style: TextStyle(fontSize: 11)),
+        trailing: IconButton(icon: const Icon(Icons.close_rounded, color: Colors.red), onPressed: () => setState(() => _selectedFiles.removeAt(index))),
+      ),
+    );
+  }
+
+  Widget _buildEmptyPicker() {
+    return Center(
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(Icons.post_add_rounded, size: 64, color: Colors.grey.shade300),
+        const SizedBox(height: 16),
+        const Text("No Files Selected", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Colors.black54)),
+        const Text("Pick audio files to start merging", style: TextStyle(color: Colors.grey)),
+      ]),
+    );
+  }
+
+  Widget _buildMergeAction() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Colors.grey.shade200))),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_isMerging) ...[
+            const LinearProgressIndicator(),
+            const SizedBox(height: 10),
+            Text("Merging: $_currentStatus", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.deepPurple)),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            width: double.infinity,
+            height: 56,
+            child: ElevatedButton.icon(
+              onPressed: _isMerging || _selectedFiles.length < 2 ? null : _startMerge,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.deepPurple,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              icon: _isMerging ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.call_merge_rounded),
+              label: Text(_isMerging ? "Merging Audio..." : "Merge Selected Files", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // --- SETTINGS SCREEN ---
 
 class SettingsScreen extends StatelessWidget {
@@ -1205,6 +1525,302 @@ class SettingsScreen extends StatelessWidget {
           SizedBox(height: 8),
           Text("Professional audio trimming and editing application built with Flutter.", style: TextStyle(fontSize: 14)),
         ]),
+      ),
+    );
+  }
+}
+
+// --- BATCH TRIM SCREEN ---
+
+class BatchTrimScreen extends StatefulWidget {
+  final List<BatchFile> selectedFiles;
+  const BatchTrimScreen({super.key, required this.selectedFiles});
+
+  @override
+  State<BatchTrimScreen> createState() => _BatchTrimScreenState();
+}
+
+class _BatchTrimScreenState extends State<BatchTrimScreen> {
+  bool _isProcessing = false;
+  double _startTrimMs = 0;
+  double _endTrimMs = 10000; // Default 10s
+  double _maxDurationMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Find the max duration among selected files to set slider range
+    for (var file in widget.selectedFiles) {
+      if (file.duration.inMilliseconds > _maxDurationMs) {
+        _maxDurationMs = file.duration.inMilliseconds.toDouble();
+      }
+    }
+    _endTrimMs = _maxDurationMs > 10000 ? 10000 : _maxDurationMs;
+  }
+
+  Future<void> _startBatchProcess() async {
+    setState(() => _isProcessing = true);
+
+    int successCount = 0;
+    int failedCount = 0;
+    int totalBytesSaved = 0;
+
+    for (int i = 0; i < widget.selectedFiles.length; i++) {
+      final batchFile = widget.selectedFiles[i];
+      setState(() => batchFile.status = BatchFileStatus.processing);
+
+      try {
+        const String musicPath = '/storage/emulated/0/Music/SmartMP3Cutter';
+        Directory musicDir = Directory(musicPath);
+        if (!await musicDir.exists()) await musicDir.create(recursive: true);
+
+        final String inputPath = batchFile.filePath;
+        final String baseName = p.basenameWithoutExtension(batchFile.fileName);
+        final String outputFileName = "${baseName}_trimmed_${DateTime.now().millisecondsSinceEpoch}.mp3";
+        final String outputFilePath = p.join(musicDir.path, outputFileName);
+
+        final start = _formatDurationForFFmpeg(Duration(milliseconds: _startTrimMs.toInt()));
+        final duration = _formatDurationForFFmpeg(Duration(milliseconds: (_endTrimMs - _startTrimMs).toInt()));
+
+        // We use libmp3lame for batch to ensure consistent mp3 output
+        final command = "-y -ss $start -t $duration -i \"$inputPath\" -c:a libmp3lame -b:a 192k \"$outputFilePath\"";
+
+        final session = await FFmpegKit.execute(command);
+        final returnCode = await session.getReturnCode();
+
+        if (ReturnCode.isSuccess(returnCode)) {
+          final outputFile = File(outputFilePath);
+          final int fileLength = await outputFile.length();
+          totalBytesSaved += fileLength;
+
+          // Save to history
+          final savedAudio = SavedAudio(
+            fileName: outputFileName,
+            filePath: outputFilePath,
+            fileSize: _formatBytes(fileLength),
+            fileSizeBytes: fileLength,
+            duration: _formatDuration(Duration(milliseconds: (_endTrimMs - _startTrimMs).toInt())),
+            createdAt: DateTime.now(),
+          );
+          await Hive.box(kHistoryBox).add(savedAudio.toMap());
+
+          // Update stats
+          final settingsBox = Hive.box(kSettingsBox);
+          final int currentTrims = settingsBox.get('total_trims_created', defaultValue: 0);
+          await settingsBox.put('total_trims_created', currentTrims + 1);
+
+          setState(() => batchFile.status = BatchFileStatus.completed);
+          successCount++;
+        } else {
+          setState(() {
+            batchFile.status = BatchFileStatus.failed;
+            batchFile.errorMessage = "FFmpeg Error";
+          });
+          failedCount++;
+        }
+      } catch (e) {
+        setState(() {
+          batchFile.status = BatchFileStatus.failed;
+          batchFile.errorMessage = e.toString();
+        });
+        failedCount++;
+      }
+    }
+
+    setState(() => _isProcessing = false);
+    if (mounted) {
+      _showSummaryDialog(successCount, failedCount, totalBytesSaved);
+    }
+  }
+
+  void _showSummaryDialog(int success, int failed, int bytes) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text("Batch Processing Completed"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text("Total Files: ${widget.selectedFiles.length}"),
+            Text("Success: $success", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+            Text("Failed: $failed", style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text("Total Saved: ${_formatBytes(bytes)}"),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context); // Close dialog
+              Navigator.pop(context); // Return to Home
+            },
+            child: const Text("FINISH"),
+          )
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selectedDuration = Duration(milliseconds: (_endTrimMs - _startTrimMs).toInt());
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("Batch Trim", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+      ),
+      body: Column(
+        children: [
+          // COMMON SETTINGS CARD
+          Card(
+            margin: const EdgeInsets.all(16),
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: Colors.grey.shade200)),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.settings_input_component_rounded, color: Colors.deepPurple, size: 20),
+                      const SizedBox(width: 8),
+                      Text("Common Trim Settings", style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  RangeSlider(
+                    values: RangeValues(_startTrimMs, _endTrimMs),
+                    min: 0,
+                    max: _maxDurationMs > 0 ? _maxDurationMs : 1.0,
+                    divisions: 1000,
+                    activeColor: Colors.deepPurple,
+                    onChanged: _isProcessing ? null : (values) {
+                      setState(() {
+                        _startTrimMs = values.start;
+                        _endTrimMs = values.end;
+                      });
+                    },
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _buildTimeInfo("Start", _startTrimMs, Colors.green),
+                      _buildTimeInfo("Duration", selectedDuration.inMilliseconds.toDouble(), Colors.blue),
+                      _buildTimeInfo("End", _endTrimMs, Colors.red),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // QUEUE LIST
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text("Processing Queue", style: theme.textTheme.titleSmall?.copyWith(color: Colors.grey, fontWeight: FontWeight.bold)),
+                Text("${widget.selectedFiles.length} Files Selected", style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              itemCount: widget.selectedFiles.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final file = widget.selectedFiles[index];
+                return _buildQueueItem(file, theme);
+              },
+            ),
+          ),
+
+          // ACTION BUTTON
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: ElevatedButton.icon(
+                onPressed: _isProcessing ? null : _startBatchProcess,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.deepPurple,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                icon: _isProcessing 
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                    : const Icon(Icons.play_circle_filled_rounded),
+                label: Text(_isProcessing ? "Processing Batch..." : "Start Batch Processing", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTimeInfo(String label, double ms, Color color) {
+    return Column(
+      children: [
+        Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+        Text(
+          _formatDuration(Duration(milliseconds: ms.toInt())),
+          style: TextStyle(fontWeight: FontWeight.w900, fontFamily: 'monospace', color: color),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQueueItem(BatchFile file, ThemeData theme) {
+    IconData statusIcon;
+    Color statusColor;
+    Widget? trailing;
+
+    switch (file.status) {
+      case BatchFileStatus.pending:
+        statusIcon = Icons.hourglass_empty_rounded;
+        statusColor = Colors.grey;
+        trailing = const Text("Pending", style: TextStyle(fontSize: 12, color: Colors.grey));
+        break;
+      case BatchFileStatus.processing:
+        statusIcon = Icons.sync_rounded;
+        statusColor = Colors.blue;
+        trailing = const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2));
+        break;
+      case BatchFileStatus.completed:
+        statusIcon = Icons.check_circle_rounded;
+        statusColor = Colors.green;
+        trailing = const Icon(Icons.check_circle_rounded, color: Colors.green);
+        break;
+      case BatchFileStatus.failed:
+        statusIcon = Icons.error_rounded;
+        statusColor = Colors.red;
+        trailing = Tooltip(message: file.errorMessage ?? "Error", child: const Icon(Icons.info_outline_rounded, color: Colors.red));
+        break;
+    }
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.grey.shade100)),
+      color: file.status == BatchFileStatus.processing ? Colors.blue.withValues(alpha: 0.05) : Colors.white,
+      child: ListTile(
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+          child: Icon(statusIcon, color: statusColor, size: 20),
+        ),
+        title: Text(file.fileName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text("${_formatDuration(file.duration)} • ${file.fileSize}", style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        trailing: trailing,
       ),
     );
   }
