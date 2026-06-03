@@ -204,7 +204,7 @@ class SmartMP3CutterApp extends StatelessWidget {
 
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          title: 'Smart MP3 Cutter',
+          title: 'MP3 Cutter',
           themeMode: themeMode,
           theme: ThemeData(
             useMaterial3: true,
@@ -295,7 +295,7 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             const Icon(Icons.music_note_rounded, size: 100, color: Colors.white),
             const SizedBox(height: 24),
-            const Text("Smart MP3 Cutter", 
+            const Text("MP3 Cutter", 
               style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 1.2)),
             const Text("Professional Audio Editor", 
               style: TextStyle(fontSize: 16, color: Colors.white70)),
@@ -526,7 +526,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final user = FirebaseAuth.instance.currentUser;
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Smart MP3 Cutter", style: TextStyle(fontWeight: FontWeight.w800)),
+        title: const Text("MP3 Cutter", style: TextStyle(fontWeight: FontWeight.w800)),
         centerTitle: true,
       ),
       drawer: Drawer(
@@ -1265,7 +1265,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         const Icon(Icons.music_note_rounded, size: 48, color: Colors.deepPurple),
         const SizedBox(height: 12),
-        const Text("Smart MP3 Cutter", style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, letterSpacing: 1.0)),
+        const Text("MP3 Cutter", style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, letterSpacing: 1.0)),
         const Text("PRO EDITION", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.deepPurple, letterSpacing: 2.0)),
         const SizedBox(height: 8),
         const Text("Version 1.0.0 (Build 102)", style: TextStyle(color: Colors.grey, fontSize: 12)),
