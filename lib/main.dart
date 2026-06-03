@@ -14,6 +14,67 @@ import 'package:permission_handler/permission_handler.dart';
 const String kHistoryBox = 'saved_audios_history';
 const String kSettingsBox = 'app_settings';
 
+const List<String> kSupportedAudioExtensions = [
+  'mp3',
+  'mpeg',
+  'mpga',
+  'aac',
+  'm4a',
+  'wav',
+  'flac',
+  'ogg',
+  'opus',
+  'amr',
+  '3gp',
+  'webm'
+];
+
+/// Global Permission Handler for Android 10-14+
+Future<bool> requestStoragePermissions(BuildContext context) async {
+  if (!Platform.isAndroid) return true;
+
+  Map<Permission, PermissionStatus> statuses = {};
+  
+  if (Platform.isAndroid) {
+    // Check if we are on Android 13 (API 33) or higher
+    if (await Permission.audio.isGranted || await Permission.manageExternalStorage.isGranted) {
+      return true;
+    }
+
+    // Requesting relevant permissions
+    statuses = await [
+      Permission.audio,
+      Permission.manageExternalStorage,
+      Permission.storage,
+    ].request();
+  }
+
+  bool isGranted = (statuses[Permission.audio]?.isGranted ?? false) || 
+                  (statuses[Permission.manageExternalStorage]?.isGranted ?? false) ||
+                  (statuses[Permission.storage]?.isGranted ?? false);
+
+  if (!isGranted) {
+    if (context.mounted) {
+      final bool? openSettings = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text("Permission Required"),
+          content: const Text("Storage access is needed to select, trim, and save audio files. Would you like to open App Settings to grant it?"),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text("CANCEL")),
+            ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text("OPEN SETTINGS")),
+          ],
+        ),
+      );
+      if (openSettings == true) {
+        await openAppSettings();
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
@@ -344,6 +405,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _handleFileSelection() async {
+    if (!await requestStoragePermissions(context)) return;
     try {
       setState(() {
         _isProcessing = true;
@@ -351,13 +413,25 @@ class _HomeScreenState extends State<HomeScreen> {
       });
 
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.audio,
-        allowMultiple: true, // ALLOW MULTIPLE SELECTION
+        type: FileType.custom,
+        allowedExtensions: kSupportedAudioExtensions,
+        allowMultiple: true,
       );
 
       if (result != null) {
+        for (var file in result.files) {
+          final ext = p.extension(file.path ?? '').toLowerCase().replaceAll('.', '');
+          debugPrint("--- AUDIO PICKER DEBUG ---");
+          debugPrint("FILE NAME: ${file.name}");
+          debugPrint("EXTENSION: ${file.extension ?? ext}");
+          debugPrint("PATH:      ${file.path}");
+          debugPrint("SIZE:      ${file.size} bytes");
+          debugPrint("VALIDATED: ${kSupportedAudioExtensions.contains(ext) ? 'YES' : 'NO'}");
+          debugPrint("---------------------------");
+        }
+
         if (result.files.length > 1) {
-          // BATCH MODE
+          // BATCH MODEs
           List<BatchFile> batchFiles = [];
           for (var pickedFile in result.files) {
             if (pickedFile.path != null) {
@@ -432,21 +506,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _cutAudio() async {
     if (_audioData == null) return;
+    if (!await requestStoragePermissions(context)) return;
     try {
-      if (Platform.isAndroid) {
-        Map<Permission, PermissionStatus> statuses = await [
-          Permission.audio,
-          Permission.manageExternalStorage,
-          Permission.storage,
-        ].request();
-        bool isGranted = statuses[Permission.audio]!.isGranted || statuses[Permission.manageExternalStorage]!.isGranted;
-        if (!isGranted) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Storage permission required.")));
-          return;
-        }
-      }
-
       setState(() => _isCutting = true);
       const String musicPath = '/storage/emulated/0/Music/SmartMP3Cutter';
       Directory musicDir = Directory(musicPath);
@@ -627,20 +688,24 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     const Text("Audio Statistics", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
                     const SizedBox(height: 16),
-                    GridView.count(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 2.5,
-                      children: [
-                        _buildStatItem(Icons.library_music_rounded, "Saved", box.length.toString(), Colors.blue),
-                        _buildStatItem(Icons.favorite_rounded, "Favorites", favoriteCount.toString(), Colors.red),
-                        _buildStatItem(Icons.storage_rounded, "Storage", _formatBytes(totalBytes), Colors.orange),
-                        _buildStatItem(Icons.content_cut_rounded, "Trims", totalTrims.toString(), Colors.deepPurple),
-                        _buildStatItem(Icons.call_merge_rounded, "Merges", mergeCount.toString(), Colors.green),
-                      ],
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        return GridView.count(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisCount: constraints.maxWidth > 600 ? 3 : 2,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: constraints.maxWidth > 600 ? 3.5 : 2.5,
+                          children: [
+                            _buildStatItem(Icons.library_music_rounded, "Saved", box.length.toString(), Colors.blue),
+                            _buildStatItem(Icons.favorite_rounded, "Favorites", favoriteCount.toString(), Colors.red),
+                            _buildStatItem(Icons.storage_rounded, "Storage", _formatBytes(totalBytes), Colors.orange),
+                            _buildStatItem(Icons.content_cut_rounded, "Trims", totalTrims.toString(), Colors.deepPurple),
+                            _buildStatItem(Icons.call_merge_rounded, "Merges", mergeCount.toString(), Colors.green),
+                          ],
+                        );
+                      }
                     ),
                     const SizedBox(height: 16),
                     const Divider(height: 1),
@@ -650,11 +715,14 @@ class _HomeScreenState extends State<HomeScreen> {
                         const Icon(Icons.access_time_rounded, size: 16, color: Colors.grey),
                         const SizedBox(width: 8),
                         const Text("Last Activity: ", style: TextStyle(color: Colors.grey, fontSize: 13)),
-                        Text(
-                          lastTrimDate != null 
-                              ? DateFormat('MMM dd, yyyy • hh:mm a').format(lastTrimDate)
-                              : "No activity yet",
-                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                        Expanded(
+                          child: Text(
+                            lastTrimDate != null 
+                                ? DateFormat('MMM dd, yyyy • hh:mm a').format(lastTrimDate)
+                                : "No activity yet",
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
@@ -684,8 +752,14 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(label, style: const TextStyle(color: Colors.grey, fontSize: 10, fontWeight: FontWeight.w500)),
-                Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label, style: const TextStyle(color: Colors.grey, fontSize: 10, fontWeight: FontWeight.w500)),
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                ),
               ],
             ),
           ),
@@ -748,12 +822,14 @@ class _HomeScreenState extends State<HomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
-                  children: [
-                    Icon(Icons.graphic_eq_rounded, color: Colors.deepPurple, size: 20),
-                    SizedBox(width: 8),
-                    Text("Professional Editor", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                  ],
+                const Expanded(
+                  child: Row(
+                    children: [
+                      Icon(Icons.graphic_eq_rounded, color: Colors.deepPurple, size: 20),
+                      SizedBox(width: 8),
+                      Flexible(child: Text("Professional Editor", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18), overflow: TextOverflow.ellipsis)),
+                    ],
+                  ),
                 ),
                 Row(
                   children: [
@@ -780,24 +856,28 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 20),
 
             // PRECISION TIME DASHBOARD
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 2,
-                childAspectRatio: 3.5,
-                children: [
-                  _buildPrecisionTimeItem("CURRENT POSITION", _formatDuration(_currentPosition, precise: true), Colors.deepPurple),
-                  _buildPrecisionTimeItem("SELECTED LENGTH", _formatDuration(selectedDuration, precise: true), Colors.blue),
-                  _buildPrecisionTimeItem("START MARKER", _formatDuration(Duration(milliseconds: _startTrim.toInt()), precise: true), Colors.green),
-                  _buildPrecisionTimeItem("END MARKER", _formatDuration(Duration(milliseconds: _endTrim.toInt()), precise: true), Colors.red),
-                ],
-              ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: GridView.count(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisCount: constraints.maxWidth > 400 ? 2 : 1,
+                    childAspectRatio: constraints.maxWidth > 400 ? 3.5 : 5.0,
+                    children: [
+                      _buildPrecisionTimeItem("CURRENT POSITION", _formatDuration(_currentPosition, precise: true), Colors.deepPurple),
+                      _buildPrecisionTimeItem("SELECTED LENGTH", _formatDuration(selectedDuration, precise: true), Colors.blue),
+                      _buildPrecisionTimeItem("START MARKER", _formatDuration(Duration(milliseconds: _startTrim.toInt()), precise: true), Colors.green),
+                      _buildPrecisionTimeItem("END MARKER", _formatDuration(Duration(milliseconds: _endTrim.toInt()), precise: true), Colors.red),
+                    ],
+                  ),
+                );
+              }
             ),
             const SizedBox(height: 20),
 
@@ -896,28 +976,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildProfessionalTimeBox(String label, Duration time, Color accentColor) {
-    return Column(
-      children: [
-        Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: Colors.grey.shade100,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade200),
-          ),
-          child: Text(
-            _formatDuration(time, precise: true),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w900,
-              fontFamily: 'monospace',
-              color: accentColor.withValues(alpha: 0.8),
+    return Expanded(
+      child: Column(
+        children: [
+          Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey.shade200),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _formatDuration(time, precise: true),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: 'monospace',
+                  color: accentColor.withValues(alpha: 0.8),
+                ),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -927,7 +1013,13 @@ class _HomeScreenState extends State<HomeScreen> {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.5)),
-        Text(time, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, fontFamily: 'monospace', color: color)),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(time, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, fontFamily: 'monospace', color: color)),
+          ),
+        ),
       ],
     );
   }
@@ -1177,8 +1269,22 @@ class _AudioMergeScreenState extends State<AudioMergeScreen> {
   String _currentStatus = "Idle";
 
   Future<void> _pickFiles() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.audio, allowMultiple: true);
+    if (!await requestStoragePermissions(context)) return;
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: kSupportedAudioExtensions,
+      allowMultiple: true,
+    );
     if (result != null) {
+      for (var file in result.files) {
+        final ext = p.extension(file.path ?? '').toLowerCase().replaceAll('.', '');
+        debugPrint("--- MERGE PICKER DEBUG ---");
+        debugPrint("FILE NAME: ${file.name}");
+        debugPrint("EXTENSION: ${file.extension ?? ext}");
+        debugPrint("PATH:      ${file.path}");
+        debugPrint("VALIDATED: ${kSupportedAudioExtensions.contains(ext) ? 'YES' : 'NO'}");
+        debugPrint("---------------------------");
+      }
       setState(() {
         _selectedFiles.addAll(result.paths.where((p) => p != null).map((p) => File(p!)));
       });
@@ -1365,7 +1471,11 @@ class _AudioMergeScreenState extends State<AudioMergeScreen> {
         leading: CircleAvatar(child: Text("${index + 1}")),
         title: Text(p.basename(file.path), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: const Text("Ready to merge", style: TextStyle(fontSize: 11)),
-        trailing: IconButton(icon: const Icon(Icons.close_rounded, color: Colors.red), onPressed: () => setState(() => _selectedFiles.removeAt(index))),
+        trailing: IconButton(
+          icon: const Icon(Icons.close_rounded, color: Colors.red), 
+          onPressed: () => setState(() => _selectedFiles.removeAt(index)),
+          visualDensity: VisualDensity.compact,
+        ),
       ),
     );
   }
@@ -1559,6 +1669,7 @@ class _BatchTrimScreenState extends State<BatchTrimScreen> {
   }
 
   Future<void> _startBatchProcess() async {
+    if (!await requestStoragePermissions(context)) return;
     setState(() => _isProcessing = true);
 
     int successCount = 0;
@@ -1813,13 +1924,14 @@ class _BatchTrimScreenState extends State<BatchTrimScreen> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.grey.shade100)),
       color: file.status == BatchFileStatus.processing ? Colors.blue.withValues(alpha: 0.05) : Colors.white,
       child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         leading: Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
           child: Icon(statusIcon, color: statusColor, size: 20),
         ),
         title: Text(file.fileName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text("${_formatDuration(file.duration)} • ${file.fileSize}", style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        subtitle: Text("${_formatDuration(file.duration)} • ${file.fileSize}", style: const TextStyle(fontSize: 11, color: Colors.grey), maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: trailing,
       ),
     );
