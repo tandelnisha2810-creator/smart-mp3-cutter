@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "849820649512",
+    "project_id": "smart-mp3-cutter",
+    "storage_bucket": "smart-mp3-cutter.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:849820649512:android:8da93a2f0a45308a4c4d1d",
+        "android_client_info": {
+          "package_name": "com.nisha.smart_mp3_cutter"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "849820649512-1e1580bmea2p6q5eber534cjj111jcr0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nisha.smart_mp3_cutter",
+            "certificate_hash": "d181edc5bf9da0dfa60756aad06e77fabdf9658a"
+          }
+        },
+        {
+          "client_id": "849820649512-l1316jq8sr9skqr19dst83qjbmun00j0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAR0Yn6hXEnmc_B3YsP0WVGr2plCmJHtCI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "849820649512-l1316jq8sr9skqr19dst83qjbmun00j0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
